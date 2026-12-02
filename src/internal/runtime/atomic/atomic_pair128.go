@@ -45,4 +45,3 @@ func swap128(ptr *[2]uint64, new1, new2 uint64) (old1, old2 uint64) {
 		}
 	}
 }
-

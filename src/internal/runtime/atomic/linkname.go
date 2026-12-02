@@ -21,7 +21,6 @@ import _ "unsafe" // for linkname
 //go:linknamestd Cas
 //go:linknamestd Cas64
 //go:linknamestd cas128
-//go:linknamestd cas128p
 //go:linknamestd load128
 //go:linknamestd store128
 //go:linknamestd swap128

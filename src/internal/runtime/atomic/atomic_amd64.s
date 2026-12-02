@@ -55,10 +55,6 @@ TEXT ·Cas64(SB), NOSPLIT, $0-25
 	SETEQ	ret+24(FP)
 	RET
 
-// func cas128p(ptr *[2]unsafe.Pointer, old1, old2, new1, new2 unsafe.Pointer) bool
-TEXT ·cas128p(SB), NOSPLIT, $0-41
-	JMP	·cas128(SB)
-
 // func Casp1(ptr *unsafe.Pointer, old, new unsafe.Pointer) bool
 // Atomically:
 //	if *ptr == old {
@@ -88,8 +84,9 @@ TEXT ·Casp1(SB), NOSPLIT, $0-25
 //
 // CMPXCHG16B requires its memory operand to be 16-byte aligned;
 // unaligned accesses fault.
-TEXT ·cas128(SB), NOSPLIT, $0-41
-#ifndef hasCMPXCHG16B
+// NOFRAME is required for the JMP ·goCas128(SB) tail-call.
+TEXT ·cas128(SB), NOSPLIT|NOFRAME, $0-41
+#ifndef hasCX16
 	CMPB	internal∕cpu·X86+const_offsetX86HasCX16(SB), $1
 	JEQ	2(PC)
 	JMP	·goCas128(SB)
