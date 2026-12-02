@@ -4,7 +4,10 @@
 
 package atomic
 
-import iatomic "internal/runtime/atomic"
+import (
+	iatomic "internal/runtime/atomic"
+	_ "unsafe" // for linkname
+)
 
 // A Uint64Pair is an atomic pair of uint64 values.
 // The zero value is a pair of zeros.
@@ -39,7 +42,16 @@ func (x *Uint64Pair) CompareAndSwap(old1, old2, new1, new2 uint64) (swapped bool
 	return cas128(x.addr(), old1, old2, new1, new2)
 }
 
-// The following functions are split across build tags:
-//   - !race: bodies in uint64pair_norace.go (linknamed to internal/runtime/atomic)
-//   - race:  declarations in uint64pair_race.go; bodies provided by TSan trampolines
-//     in runtime/race_<arch>.s and runtime/race.go.
+// The 128-bit primitives are implemented in asm.s (!race), which jumps to
+// internal/runtime/atomic, and in runtime/race_<arch>.s (race), which calls
+// TSan. The runtime's PointerPair and Uint64AndPointer operations also call
+// them, so that the race detector sees those accesses. swap128 is in
+// uint64pair_norace.go and uint64pair_race.go.
+//
+//go:linknamestd load128
+//go:linknamestd store128
+//go:linknamestd cas128
+
+func load128(addr *[2]uint64) (v1, v2 uint64)
+func store128(addr *[2]uint64, v1, v2 uint64)
+func cas128(addr *[2]uint64, old1, old2, new1, new2 uint64) (swapped bool)

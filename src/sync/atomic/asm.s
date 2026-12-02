@@ -113,3 +113,15 @@ TEXT ·OrInt64(SB),NOSPLIT,$0
 
 TEXT ·OrUint64(SB),NOSPLIT,$0
 	JMP	internal∕runtime∕atomic·Or64(SB)
+
+TEXT ·load128(SB),NOSPLIT,$0
+	JMP	internal∕runtime∕atomic·load128(SB)
+
+TEXT ·store128(SB),NOSPLIT,$0
+	JMP	internal∕runtime∕atomic·store128(SB)
+
+TEXT ·swap128(SB),NOSPLIT,$0
+	JMP	internal∕runtime∕atomic·swap128(SB)
+
+TEXT ·cas128(SB),NOSPLIT,$0
+	JMP	internal∕runtime∕atomic·cas128(SB)

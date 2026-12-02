@@ -5,6 +5,7 @@
 package runtime
 
 import (
+	"internal/goarch"
 	"internal/goexperiment"
 	"internal/runtime/atomic"
 	"unsafe"
@@ -121,4 +122,132 @@ func sync_atomic_CompareAndSwapPointer(ptr *unsafe.Pointer, old, new unsafe.Poin
 		cgoCheckPtrWrite(ptr, new)
 	}
 	return sync_atomic_CompareAndSwapUintptr((*uintptr)(noescape(unsafe.Pointer(ptr))), uintptr(old), uintptr(new))
+}
+
+// Pair operations for sync/atomic.PointerPair and sync/atomic.Uint64AndPointer.
+// Both types are a 16-byte aligned [2]uint64 in which a pointer starts its
+// 8-byte word. The write barriers and the store have to happen in the same
+// non-preemptible runtime function, as above, so the whole operation lives
+// here and calls sync/atomic's 128-bit primitives for the race detector.
+
+//go:linkname sync_atomic_load128 sync/atomic.load128
+func sync_atomic_load128(ptr *[2]uint64) (v1, v2 uint64)
+
+//go:linkname sync_atomic_store128 sync/atomic.store128
+func sync_atomic_store128(ptr *[2]uint64, v1, v2 uint64)
+
+//go:linkname sync_atomic_cas128 sync/atomic.cas128
+func sync_atomic_cas128(ptr *[2]uint64, old1, old2, new1, new2 uint64) bool
+
+// ptrWord returns the 8-byte word holding p at its start.
+//
+//go:nosplit
+func ptrWord(p unsafe.Pointer) uint64 {
+	if goarch.PtrSize == 4 && goarch.BigEndian {
+		return uint64(uintptr(p)) << 32
+	}
+	return uint64(uintptr(p))
+}
+
+// wordPtr returns the pointer at the start of the 8-byte word w.
+//
+//go:nosplit
+func wordPtr(w uint64) unsafe.Pointer {
+	if goarch.PtrSize == 4 && goarch.BigEndian {
+		w >>= 32
+	}
+	return unsafe.Pointer(uintptr(w))
+}
+
+// pairSlot returns word i of ptr as a pointer slot.
+//
+//go:nosplit
+func pairSlot(ptr *[2]uint64, i int) *unsafe.Pointer {
+	return (*unsafe.Pointer)(unsafe.Pointer(&ptr[i]))
+}
+
+// pairWriteBarrier performs the write barriers for storing new1 and new2
+// into ptr. Word 1 always holds a pointer; isPtr1 reports whether word 0
+// does too (PointerPair) or holds a uint64 (Uint64AndPointer).
+//
+//go:nosplit
+func pairWriteBarrier(ptr *[2]uint64, isPtr1 bool, new1 unsafe.Pointer, new2 unsafe.Pointer) {
+	if writeBarrier.enabled {
+		if isPtr1 {
+			atomicwb(pairSlot(ptr, 0), new1)
+		}
+		atomicwb(pairSlot(ptr, 1), new2)
+	}
+	if goexperiment.CgoCheck2 {
+		if isPtr1 {
+			cgoCheckPtrWrite(pairSlot(ptr, 0), new1)
+		}
+		cgoCheckPtrWrite(pairSlot(ptr, 1), new2)
+	}
+}
+
+//go:linkname sync_atomic_loadPointerPair sync/atomic.loadPointerPair
+//go:nosplit
+func sync_atomic_loadPointerPair(ptr *[2]uint64) (p1, p2 unsafe.Pointer) {
+	w1, w2 := sync_atomic_load128(ptr)
+	return wordPtr(w1), wordPtr(w2)
+}
+
+//go:linkname sync_atomic_storePointerPair sync/atomic.storePointerPair
+//go:nosplit
+func sync_atomic_storePointerPair(ptr *[2]uint64, new1, new2 unsafe.Pointer) {
+	pairWriteBarrier(ptr, true, new1, new2)
+	sync_atomic_store128(ptr, ptrWord(new1), ptrWord(new2))
+}
+
+//go:linkname sync_atomic_swapPointerPair sync/atomic.swapPointerPair
+//go:nosplit
+func sync_atomic_swapPointerPair(ptr *[2]uint64, new1, new2 unsafe.Pointer) (old1, old2 unsafe.Pointer) {
+	pairWriteBarrier(ptr, true, new1, new2)
+	for {
+		w1, w2 := sync_atomic_load128(ptr)
+		if sync_atomic_cas128(ptr, w1, w2, ptrWord(new1), ptrWord(new2)) {
+			return wordPtr(w1), wordPtr(w2)
+		}
+	}
+}
+
+//go:linkname sync_atomic_casPointerPair sync/atomic.casPointerPair
+//go:nosplit
+func sync_atomic_casPointerPair(ptr *[2]uint64, old1, old2, new1, new2 unsafe.Pointer) bool {
+	pairWriteBarrier(ptr, true, new1, new2)
+	return sync_atomic_cas128(ptr, ptrWord(old1), ptrWord(old2), ptrWord(new1), ptrWord(new2))
+}
+
+//go:linkname sync_atomic_loadUint64AndPointer sync/atomic.loadUint64AndPointer
+//go:nosplit
+func sync_atomic_loadUint64AndPointer(ptr *[2]uint64) (v uint64, p unsafe.Pointer) {
+	v, w := sync_atomic_load128(ptr)
+	return v, wordPtr(w)
+}
+
+//go:linkname sync_atomic_storeUint64AndPointer sync/atomic.storeUint64AndPointer
+//go:nosplit
+func sync_atomic_storeUint64AndPointer(ptr *[2]uint64, v uint64, p unsafe.Pointer) {
+	pairWriteBarrier(ptr, false, nil, p)
+	sync_atomic_store128(ptr, v, ptrWord(p))
+}
+
+//go:linkname sync_atomic_swapUint64AndPointer sync/atomic.swapUint64AndPointer
+//go:nosplit
+func sync_atomic_swapUint64AndPointer(ptr *[2]uint64, newv uint64, newp unsafe.Pointer) (oldv uint64, oldp unsafe.Pointer) {
+	pairWriteBarrier(ptr, false, nil, newp)
+	for {
+		v, w := sync_atomic_load128(ptr)
+		if sync_atomic_cas128(ptr, v, w, newv, ptrWord(newp)) {
+			return v, wordPtr(w)
+		}
+	}
+}
+
+//go:linkname sync_atomic_casUint64AndPointer sync/atomic.casUint64AndPointer
+//go:nosplit
+func sync_atomic_casUint64AndPointer(ptr *[2]uint64, oldv uint64, oldp unsafe.Pointer, newv uint64, newp unsafe.Pointer) bool {
+	pairWriteBarrier(ptr, false, nil, newp)
+	return sync_atomic_cas128(ptr, oldv, ptrWord(oldp), newv, ptrWord(newp))
 }

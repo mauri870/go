@@ -620,18 +620,24 @@ func (p *Uint64Pair) Addr() *[2]uint64 {
 // PointerPair holds two unsafe.Pointer values atomically.
 // It is the low-level building block used by sync/atomic.PointerPair.
 //
+// Each pointer starts its own 8-byte word, so the pair can be accessed as a
+// [2]uint64 on every architecture. On 32-bit systems the second half of each
+// word is padding.
+//
 // A PointerPair must not be copied.
 type PointerPair struct {
 	noCopy noCopy
 	_      align128
-	p1, p2 unsafe.Pointer
+	p1     unsafe.Pointer
+	_      [8 - unsafe.Sizeof(unsafe.Pointer(nil))]byte
+	p2     unsafe.Pointer
 }
 
-// Addr returns a pointer to the two-slot unsafe.Pointer storage.
+// Addr returns a pointer to the pair as two 8-byte words.
 //
 //go:nosplit
-func (p *PointerPair) Addr() *[2]unsafe.Pointer {
-	return (*[2]unsafe.Pointer)(unsafe.Pointer(&p.p1))
+func (p *PointerPair) Addr() *[2]uint64 {
+	return (*[2]uint64)(unsafe.Pointer(&p.p1))
 }
 
 // noCopy may be embedded into structs which must not be copied
